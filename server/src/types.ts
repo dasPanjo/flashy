@@ -95,7 +95,32 @@ export interface Snapshot {
     cards: Card[];
     /** Nur bewertete Prüfungen (Historie); ab formatVersion 3. */
     exams?: Exam[];
+    /** Antwort-Historie; optional, ältere Stände kennen sie nicht. */
+    reviews?: Review[];
   };
+}
+
+// ---------- Antwort-Historie ----------
+
+/** 1 Again, 2 Hard, 3 Good, 4 Easy. */
+export type Rating = 1 | 2 | 3 | 4;
+
+/** Eine einzelne Antwort. Zeitpunkte in ms seit Epoch. */
+export interface Review {
+  id: string;
+  cardId: string;
+  direction: Direction;
+  rating: Rating;
+  durationMs: number | null;
+  /** "flashy" oder "game:<name>" für andere Clients. */
+  source: string;
+  modality: string | null;
+  givenAnswer: string | null;
+  /** ID der Karte, mit der verwechselt wurde. */
+  confusedWith: string | null;
+  variantSeed: number | null;
+  hintsUsed: number | null;
+  ts: number;
 }
 
 /** Zusammenfassung eines Standes, wie sie im Konflikt-Popup angezeigt wird. */

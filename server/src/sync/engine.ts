@@ -2,7 +2,7 @@ import fs from "node:fs";
 import * as db from "../db";
 import type { ConflictInfo, Snapshot, SnapshotSummary, SyncStatus } from "../types";
 import * as github from "./github";
-import { exportSnapshot, importSnapshot, parseSnapshot, summarize } from "./snapshot";
+import { exportSnapshot, importSnapshot, mergeLearningData, parseSnapshot, summarize } from "./snapshot";
 
 /** Im Konflikt-Fall persistierter Stand -- genau der, den der Nutzer im Popup sieht. */
 interface PendingConflict {
@@ -224,6 +224,8 @@ export async function resolve(choice: "local" | "remote"): Promise<SyncStatus> {
       await applyRemote(config, conflict.remoteSnapshot, conflict.remoteSha);
     } else {
       // Lokalen Stand über den Remote-Stand schreiben, den der Nutzer gesehen hat.
+      // Lernverlauf der Gegenseite vorher übernehmen, damit er nicht verloren geht.
+      mergeLearningData(conflict.remoteSnapshot);
       await push(config, conflict.remoteSha);
     }
     db.setPendingConflict(null);

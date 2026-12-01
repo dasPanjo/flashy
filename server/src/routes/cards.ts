@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Router, type Request } from "express";
 import * as db from "../db";
-import type { CardData, CardType, ChoiceOption, Direction } from "../types";
+import type { CardData, CardType, ChoiceOption, Direction, Rating } from "../types";
 
 export const cardsRouter = Router();
 
@@ -100,11 +100,70 @@ cardsRouter.post("/:id/answer", (req, res) => {
     return;
   }
   const direction = req.body?.direction as Direction;
-  const correct = Boolean(req.body?.correct);
   if (direction !== "forward" && direction !== "backward") {
     res.status(400).json({ error: "Ungültige Richtung" });
     return;
   }
-  db.recordAnswer(card.id, direction, correct);
+  let review: db.ReviewInput;
+  try {
+    review = parseReviewInput(req.body);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : "Ungültige Antwort" });
+    return;
+  }
+  // Ohne `correct` gilt ab Hard (2) als gewusst.
+  const correct = req.body?.correct === undefined ? review.rating >= 2 : Boolean(req.body.correct);
+  db.recordAnswer(card.id, direction, correct, review);
   res.json(db.getCard(card.id));
 });
+
+cardsRouter.get("/:id/reviews", (req, res) => {
+  const card = db.getCard(req.params.id);
+  if (!card) {
+    res.status(404).json({ error: "Karte nicht gefunden" });
+    return;
+  }
+  res.json({ reviews: db.listReviewsForCard(card.id) });
+});
+
+const SOURCE_PATTERN = /^(flashy|game:[A-Za-z0-9._-]{1,48})$/;
+
+function optionalInt(value: unknown, name: string, min: number, max: number): number | null {
+  if (value === undefined || value === null) return null;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min || n > max) throw new Error(`Ungültiger Wert für ${name}`);
+  return n;
+}
+
+function optionalText(value: unknown, name: string, maxLength: number): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw new Error(`Ungültiger Wert für ${name}`);
+  return value.slice(0, maxLength);
+}
+
+/**
+ * Liest die optionalen Antwort-Felder. Fehlt `rating`, wird es aus `correct`
+ * abgeleitet (richtig -> 3 Good, falsch -> 1 Again), damit alte Clients
+ * unverändert funktionieren.
+ */
+function parseReviewInput(body: unknown): db.ReviewInput {
+  const b = (body ?? {}) as Record<string, unknown>;
+  const rating =
+    b.rating === undefined || b.rating === null
+      ? b.correct
+        ? 3
+        : 1
+      : optionalInt(b.rating, "rating", 1, 4)!;
+  const source = b.source === undefined || b.source === null ? "flashy" : String(b.source);
+  if (!SOURCE_PATTERN.test(source)) throw new Error("Ungültige Quelle (erlaubt: flashy, game:<name>)");
+  return {
+    rating: rating as Rating,
+    durationMs: optionalInt(b.duration_ms, "duration_ms", 0, 24 * 60 * 60 * 1000),
+    source,
+    modality: optionalText(b.modality, "modality", 64),
+    givenAnswer: optionalText(b.given_answer, "given_answer", 2000),
+    confusedWith: optionalText(b.confused_with, "confused_with", 64),
+    variantSeed: optionalInt(b.variant_seed, "variant_seed", Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER),
+    hintsUsed: optionalInt(b.hints_used, "hints_used", 0, 1000),
+  };
+}

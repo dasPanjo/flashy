@@ -23,6 +23,8 @@ import type {
   MasterySummary,
   Project,
   ProjectStats,
+  Rating,
+  Review,
 } from "./types";
 
 const dataDir = process.env.DATA_DIR
@@ -142,6 +144,24 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_exams_project ON exams(project_id);
   CREATE INDEX IF NOT EXISTS idx_exams_deck ON exams(deck_id);
+
+  -- Eine Zeile pro Antwort (append-only). Zeitpunkte in ms seit Epoch.
+  CREATE TABLE IF NOT EXISTS reviews (
+    id TEXT PRIMARY KEY,
+    card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+    direction TEXT NOT NULL CHECK (direction IN ('forward', 'backward')),
+    rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 4),
+    duration_ms INTEGER,
+    source TEXT NOT NULL DEFAULT 'flashy',
+    modality TEXT,
+    given_answer TEXT,
+    confused_with TEXT,
+    variant_seed INTEGER,
+    hints_used INTEGER,
+    ts INTEGER NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_reviews_card ON reviews(card_id, direction, ts);
 `);
 
 // Additive Spalten-Migrationen für DBs, die vor diesen Feldern angelegt wurden.
@@ -426,14 +446,104 @@ export function setCardStatsRows(
   }
 }
 
-export function recordAnswer(cardId: string, direction: Direction, correct: boolean): void {
+// ---------- Antworten & Historie ----------
+
+/** Optionale Zusatzangaben zu einer Antwort (z.B. von anderen Clients). */
+export interface ReviewInput {
+  rating: Rating;
+  durationMs?: number | null;
+  source?: string;
+  modality?: string | null;
+  givenAnswer?: string | null;
+  confusedWith?: string | null;
+  variantSeed?: number | null;
+  hintsUsed?: number | null;
+}
+
+/**
+ * Verbucht eine Antwort: Lernzähler (wie bisher) und Eintrag in der Historie
+ * -- beides in einer Transaktion.
+ */
+export function recordAnswer(
+  cardId: string,
+  direction: Direction,
+  correct: boolean,
+  review: ReviewInput = { rating: correct ? 3 : 1 }
+): void {
+  const now = Date.now();
   const column = correct ? "correct_count" : "incorrect_count";
-  db.prepare(
-    `INSERT INTO card_stats (card_id, direction, correct_count, incorrect_count)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT(card_id, direction) DO UPDATE SET ${column} = ${column} + 1`
-  ).run(cardId, direction, correct ? 1 : 0, correct ? 0 : 1);
+  db.exec("BEGIN");
+  try {
+    db.prepare(
+      `INSERT INTO card_stats (card_id, direction, correct_count, incorrect_count)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(card_id, direction) DO UPDATE SET ${column} = ${column} + 1`
+    ).run(cardId, direction, correct ? 1 : 0, correct ? 0 : 1);
+
+    db.prepare(
+      `INSERT INTO reviews (id, card_id, direction, rating, duration_ms, source, modality,
+         given_answer, confused_with, variant_seed, hints_used, ts)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      crypto.randomUUID(),
+      cardId,
+      direction,
+      review.rating,
+      review.durationMs ?? null,
+      review.source ?? "flashy",
+      review.modality ?? null,
+      review.givenAnswer ?? null,
+      review.confusedWith ?? null,
+      review.variantSeed ?? null,
+      review.hintsUsed ?? null,
+      now
+    );
+
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
   touch();
+}
+
+const reviewCols =
+  "id, card_id as cardId, direction, rating, duration_ms as durationMs, source, modality, " +
+  "given_answer as givenAnswer, confused_with as confusedWith, variant_seed as variantSeed, " +
+  "hints_used as hintsUsed, ts";
+
+export function listReviewsForCard(cardId: string): Review[] {
+  return allRows<Review>(`SELECT ${reviewCols} FROM reviews WHERE card_id = ? ORDER BY ts ASC`, cardId);
+}
+
+export function listAllReviews(): Review[] {
+  return allRows<Review>(`SELECT ${reviewCols} FROM reviews ORDER BY ts ASC`);
+}
+
+export function listAllCardIds(): string[] {
+  return allRows<{ id: string }>("SELECT id FROM cards").map((r) => r.id);
+}
+
+/** Fügt eine Antwort mit vorhandener ID ein; bereits bekannte IDs werden ignoriert. */
+export function insertReview(r: Review): void {
+  db.prepare(
+    `INSERT OR IGNORE INTO reviews (id, card_id, direction, rating, duration_ms, source, modality,
+       given_answer, confused_with, variant_seed, hints_used, ts)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    r.id,
+    r.cardId,
+    r.direction,
+    r.rating,
+    r.durationMs ?? null,
+    r.source ?? "flashy",
+    r.modality ?? null,
+    r.givenAnswer ?? null,
+    r.confusedWith ?? null,
+    r.variantSeed ?? null,
+    r.hintsUsed ?? null,
+    r.ts
+  );
 }
 
 // ---------- Mastery ----------

@@ -1,5 +1,5 @@
 import * as db from "../db";
-import type { Card, Deck, Exam, Project, Snapshot, SnapshotSummary } from "../types";
+import type { Card, Deck, Exam, Project, Review, Snapshot, SnapshotSummary } from "../types";
 
 export const FORMAT_VERSION = 3;
 
@@ -22,7 +22,7 @@ export function exportSnapshot(): Snapshot {
     deviceName: config.deviceName ?? db.defaultDeviceName(),
     updatedAt: db.nowIso(),
     counts: { projects: projects.length, decks: decks.length, cards: cards.length },
-    data: { projects, decks, cards, exams },
+    data: { projects, decks, cards, exams, reviews: db.listAllReviews() },
   };
 }
 
@@ -88,6 +88,10 @@ export function importSnapshot(snapshot: Snapshot): void {
   // Lokale, nicht-synchronisierte Prüfungen vor dem Löschen sichern.
   const localExams = db.listAllExams().filter((e) => !db.isSyncableExamStatus(e.status));
 
+  // Lernverlauf geht bei der Übernahme nicht verloren: Antworten werden über ihre
+  // ID vereinigt.
+  const reviews: Review[] = [...(snapshot.data.reviews ?? []), ...db.listAllReviews()];
+
   const projectIds = new Set(projects.map((p) => p.id));
   const deckIds = new Set(decks.map((d) => d.id));
   const deckExists = (id: string | null) => id != null && deckIds.has(id);
@@ -152,6 +156,12 @@ export function importSnapshot(snapshot: Snapshot): void {
       insertExamRow(insertExam, exam, deckExists);
     }
 
+    // Historie nur für Karten, die es im neuen Stand gibt.
+    const cardIds = new Set((cards as Card[]).map((c) => c.id));
+    for (const r of reviews) {
+      if (cardIds.has(r.cardId)) db.insertReview(r);
+    }
+
     db.db.exec("COMMIT");
   } catch (err) {
     db.db.exec("ROLLBACK");
@@ -159,4 +169,25 @@ export function importSnapshot(snapshot: Snapshot): void {
   }
 
   db.bumpDataVersion();
+}
+
+/**
+ * Übernimmt die Historie eines fremden Standes in den lokalen,
+ * ohne Karten anzufassen -- für den Fall, dass der lokale Stand einen Konflikt
+ * gewinnt. So geht der Lernverlauf des anderen Geräts nicht verloren.
+ */
+export function mergeLearningData(snapshot: Snapshot): void {
+  const reviews = snapshot.data.reviews ?? [];
+  if (reviews.length === 0) return;
+  const cardIds = new Set(db.listAllCardIds());
+  db.db.exec("BEGIN");
+  try {
+    for (const r of reviews) {
+      if (cardIds.has(r.cardId)) db.insertReview(r);
+    }
+    db.db.exec("COMMIT");
+  } catch (err) {
+    db.db.exec("ROLLBACK");
+    throw err;
+  }
 }
