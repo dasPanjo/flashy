@@ -114,7 +114,8 @@ cardsRouter.post("/:id/answer", (req, res) => {
   // Ohne `correct` gilt ab Hard (2) als gewusst.
   const correct = req.body?.correct === undefined ? review.rating >= 2 : Boolean(req.body.correct);
   db.recordAnswer(card.id, direction, correct, review);
-  res.json(db.getCard(card.id));
+  const updated = db.getCard(card.id)!;
+  res.json({ ...updated, schedule: db.getSchedule(card.id, direction) ?? null });
 });
 
 cardsRouter.get("/:id/reviews", (req, res) => {
@@ -123,7 +124,7 @@ cardsRouter.get("/:id/reviews", (req, res) => {
     res.status(404).json({ error: "Karte nicht gefunden" });
     return;
   }
-  res.json({ reviews: db.listReviewsForCard(card.id) });
+  res.json({ reviews: db.listReviewsForCard(card.id), schedules: db.listSchedulesForCard(card.id) });
 });
 
 const SOURCE_PATTERN = /^(flashy|game:[A-Za-z0-9._-]{1,48})$/;

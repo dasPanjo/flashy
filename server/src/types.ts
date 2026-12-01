@@ -97,10 +97,12 @@ export interface Snapshot {
     exams?: Exam[];
     /** Antwort-Historie; optional, ältere Stände kennen sie nicht. */
     reviews?: Review[];
+    /** FSRS-Zustand je Lernrichtung; optional, ältere Stände kennen ihn nicht. */
+    schedules?: CardSchedule[];
   };
 }
 
-// ---------- Antwort-Historie ----------
+// ---------- Antwort-Historie & FSRS-Planung ----------
 
 /** 1 Again, 2 Hard, 3 Good, 4 Easy. */
 export type Rating = 1 | 2 | 3 | 4;
@@ -121,6 +123,40 @@ export interface Review {
   variantSeed: number | null;
   hintsUsed: number | null;
   ts: number;
+}
+
+/** FSRS-Zustand einer Lernrichtung. Zeitpunkte in ms seit Epoch. */
+export interface CardSchedule {
+  cardId: string;
+  direction: Direction;
+  stability: number;
+  difficulty: number;
+  due: number;
+  /** null = aus altem Lernstand übernommen, noch nie mit FSRS wiederholt. */
+  lastReview: number | null;
+  reps: number;
+  lapses: number;
+  /** FSRS-State: 0 New, 1 Learning, 2 Review, 3 Relearning. */
+  state: number;
+}
+
+export interface DueItem {
+  card: Card;
+  direction: Direction;
+  /** null bei neuen, noch nie geplanten Items. */
+  schedule: CardSchedule | null;
+  /** Wie lange schon überfällig (ms); 0 bei neuen Items. */
+  overdueMs: number;
+}
+
+export interface DueResponse {
+  now: number;
+  /** Fällige Items, das überfälligste zuerst. */
+  due: DueItem[];
+  /** Neue Items bis zum Budget, älteste Karten zuerst. */
+  new: DueItem[];
+  /** Gesamtzahlen vor der Begrenzung. */
+  counts: { due: number; new: number };
 }
 
 /** Zusammenfassung eines Standes, wie sie im Konflikt-Popup angezeigt wird. */

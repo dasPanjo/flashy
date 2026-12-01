@@ -3,15 +3,19 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { applyReview, type ReviewRating, type ScheduleState, seedFromLevel } from "./fsrs";
 import { decryptSecret, encryptSecret, isEncrypted } from "./secretBox";
 import type {
   Card,
   CardData,
+  CardSchedule,
   CardStat,
   CardType,
   Deck,
   DeckStats,
   Direction,
+  DueItem,
+  DueResponse,
   Exam,
   ExamConfig,
   ExamPaper,
@@ -161,7 +165,22 @@ db.exec(`
     ts INTEGER NOT NULL
   );
 
+  -- FSRS-Zustand je Lernrichtung. Fehlt eine Zeile, ist das Item "neu".
+  CREATE TABLE IF NOT EXISTS card_schedule (
+    card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+    direction TEXT NOT NULL CHECK (direction IN ('forward', 'backward')),
+    stability REAL NOT NULL,
+    difficulty REAL NOT NULL,
+    due INTEGER NOT NULL,
+    last_review INTEGER,
+    reps INTEGER NOT NULL DEFAULT 0,
+    lapses INTEGER NOT NULL DEFAULT 0,
+    state INTEGER NOT NULL DEFAULT 2,
+    PRIMARY KEY (card_id, direction)
+  );
+
   CREATE INDEX IF NOT EXISTS idx_reviews_card ON reviews(card_id, direction, ts);
+  CREATE INDEX IF NOT EXISTS idx_card_schedule_due ON card_schedule(due);
 `);
 
 // Additive Spalten-Migrationen für DBs, die vor diesen Feldern angelegt wurden.
@@ -383,6 +402,7 @@ function ensureStatsRows(cardId: string, bidirectional: boolean): void {
     ).run(cardId);
   } else {
     db.prepare("DELETE FROM card_stats WHERE card_id = ? AND direction = 'backward'").run(cardId);
+    db.prepare("DELETE FROM card_schedule WHERE card_id = ? AND direction = 'backward'").run(cardId);
   }
 }
 
@@ -444,9 +464,10 @@ export function setCardStatsRows(
        ON CONFLICT(card_id, direction) DO UPDATE SET correct_count = excluded.correct_count, incorrect_count = excluded.incorrect_count`
     ).run(cardId, r.direction, Math.max(0, r.correctCount | 0), Math.max(0, r.incorrectCount | 0));
   }
+  seedMissingSchedules();
 }
 
-// ---------- Antworten & Historie ----------
+// ---------- Antworten, Historie & FSRS-Planung ----------
 
 /** Optionale Zusatzangaben zu einer Antwort (z.B. von anderen Clients). */
 export interface ReviewInput {
@@ -460,9 +481,68 @@ export interface ReviewInput {
   hintsUsed?: number | null;
 }
 
+interface ScheduleRow {
+  cardId: string;
+  direction: Direction;
+  stability: number;
+  difficulty: number;
+  due: number;
+  lastReview: number | null;
+  reps: number;
+  lapses: number;
+  state: number;
+}
+
+const scheduleCols =
+  "card_id as cardId, direction, stability, difficulty, due, last_review as lastReview, reps, lapses, state";
+
+export function getSchedule(cardId: string, direction: Direction): CardSchedule | undefined {
+  return getRow<ScheduleRow>(
+    `SELECT ${scheduleCols} FROM card_schedule WHERE card_id = ? AND direction = ?`,
+    cardId,
+    direction
+  );
+}
+
+export function listSchedulesForCard(cardId: string): CardSchedule[] {
+  return allRows<ScheduleRow>(
+    `SELECT ${scheduleCols} FROM card_schedule WHERE card_id = ? ORDER BY direction ASC`,
+    cardId
+  );
+}
+
+function writeSchedule(cardId: string, direction: Direction, s: ScheduleState): void {
+  db.prepare(
+    `INSERT INTO card_schedule (card_id, direction, stability, difficulty, due, last_review, reps, lapses, state)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(card_id, direction) DO UPDATE SET
+       stability = excluded.stability, difficulty = excluded.difficulty, due = excluded.due,
+       last_review = excluded.last_review, reps = excluded.reps, lapses = excluded.lapses,
+       state = excluded.state`
+  ).run(cardId, direction, s.stability, s.difficulty, s.due, s.lastReview, s.reps, s.lapses, s.state);
+}
+
 /**
- * Verbucht eine Antwort: Lernzähler (wie bisher) und Eintrag in der Historie
- * -- beides in einer Transaktion.
+ * Legt für bereits beantwortete Items ohne FSRS-Zustand einen Start-Zustand aus
+ * dem alten Level an. Idempotent; nie beantwortete Items bleiben "neu".
+ */
+export function seedMissingSchedules(now: number = Date.now()): number {
+  const rows = allRows<{ cardId: string; direction: Direction; correctCount: number; incorrectCount: number }>(
+    `SELECT s.card_id as cardId, s.direction, s.correct_count as correctCount, s.incorrect_count as incorrectCount
+     FROM card_stats s
+     LEFT JOIN card_schedule c ON c.card_id = s.card_id AND c.direction = s.direction
+     WHERE c.card_id IS NULL AND s.correct_count + s.incorrect_count > 0`
+  );
+  for (const r of rows) {
+    const seed = seedFromLevel(r.cardId, r.direction, r.correctCount, r.incorrectCount, now);
+    if (seed) writeSchedule(r.cardId, r.direction, seed);
+  }
+  return rows.length;
+}
+
+/**
+ * Verbucht eine Antwort: Lernzähler (wie bisher), Eintrag in der Historie und
+ * neuer FSRS-Zustand -- alles in einer Transaktion.
  */
 export function recordAnswer(
   cardId: string,
@@ -499,6 +579,8 @@ export function recordAnswer(
       now
     );
 
+    const prev = getSchedule(cardId, direction) ?? null;
+    writeSchedule(cardId, direction, applyReview(prev, review.rating as ReviewRating, now));
     db.exec("COMMIT");
   } catch (err) {
     db.exec("ROLLBACK");
@@ -544,6 +626,75 @@ export function insertReview(r: Review): void {
     r.hintsUsed ?? null,
     r.ts
   );
+}
+
+export function upsertSchedule(s: CardSchedule): void {
+  writeSchedule(s.cardId, s.direction, {
+    stability: s.stability,
+    difficulty: s.difficulty,
+    due: s.due,
+    lastReview: s.lastReview ?? null,
+    reps: s.reps ?? 0,
+    lapses: s.lapses ?? 0,
+    state: s.state ?? 2,
+  });
+}
+
+export function listAllSchedules(): CardSchedule[] {
+  return allRows<ScheduleRow>(`SELECT ${scheduleCols} FROM card_schedule ORDER BY card_id, direction`);
+}
+
+/**
+ * Fällige Items eines Projekts (due <= jetzt, überfälligste zuerst) plus ein
+ * Budget an neuen Items (ohne FSRS-Zustand, älteste Karten zuerst).
+ */
+export function listDueItems(projectId: string, limit: number, newLimit: number, now: number = Date.now()): DueResponse {
+  const dueRows = allRows<ScheduleRow>(
+    `SELECT cs.card_id as cardId, cs.direction, cs.stability, cs.difficulty, cs.due,
+            cs.last_review as lastReview, cs.reps, cs.lapses, cs.state
+     FROM card_schedule cs
+     JOIN card_stats st ON st.card_id = cs.card_id AND st.direction = cs.direction
+     JOIN cards ON cards.id = cs.card_id
+     JOIN decks ON decks.id = cards.deck_id
+     WHERE decks.project_id = ? AND cs.due <= ?
+     ORDER BY cs.due ASC`,
+    projectId,
+    now
+  );
+  const newRows = allRows<{ cardId: string; direction: Direction }>(
+    `SELECT st.card_id as cardId, st.direction
+     FROM card_stats st
+     JOIN cards ON cards.id = st.card_id
+     JOIN decks ON decks.id = cards.deck_id
+     LEFT JOIN card_schedule cs ON cs.card_id = st.card_id AND cs.direction = st.direction
+     WHERE decks.project_id = ? AND cs.card_id IS NULL
+     ORDER BY cards.created_at ASC, st.direction ASC`,
+    projectId
+  );
+
+  const cardCache = new Map<string, Card>();
+  const cardFor = (id: string): Card => {
+    let card = cardCache.get(id);
+    if (!card) {
+      card = getCard(id)!;
+      cardCache.set(id, card);
+    }
+    return card;
+  };
+
+  const due: DueItem[] = dueRows.slice(0, limit).map((s) => ({
+    card: cardFor(s.cardId),
+    direction: s.direction,
+    schedule: s,
+    overdueMs: Math.max(0, now - s.due),
+  }));
+  const fresh: DueItem[] = newRows.slice(0, newLimit).map((r) => ({
+    card: cardFor(r.cardId),
+    direction: r.direction,
+    schedule: null,
+    overdueMs: 0,
+  }));
+  return { now, due, new: fresh, counts: { due: dueRows.length, new: newRows.length } };
 }
 
 // ---------- Mastery ----------
@@ -1094,3 +1245,7 @@ export function migrateEmbeddedMedia(): void {
     console.log(`Flashy: ${migrated} Karte(n) mit eingebetteten Medien migriert.`);
   }
 }
+
+// Bereits beantwortete Items (vor FSRS) einmalig mit einem Start-Zustand versehen.
+// Am Dateiende, damit alle Hilfsfunktionen initialisiert sind.
+seedMissingSchedules();
