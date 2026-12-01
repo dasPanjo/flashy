@@ -116,27 +116,29 @@ export function dueItemToStudyItem(entry: DueItem): StudyItem | null {
   return cardToStudyItems(entry.card).find((item) => item.direction === entry.direction) ?? null;
 }
 
+/** Fisher-Yates: mischt eine Kopie der Liste gleichverteilt. */
+function shuffled<T>(list: T[]): T[] {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
 /**
  * Endliche Warteschlange für den Modus "Heute fällig": Jedes Item ist erledigt,
- * sobald es einmal richtig beantwortet wurde. Falsch beantwortete Items kommen
- * in derselben Sitzung nach einigen anderen Items wieder. Die Planung über Tage
- * übernimmt der Server (FSRS).
+ * sobald es einmal richtig beantwortet wurde. Die Reihenfolge ist zufällig,
+ * falsch beantwortete Items kommen an einer zufälligen späteren Stelle wieder.
+ * Dieselbe Karte kommt nie direkt hintereinander, auch nicht in der
+ * Gegenrichtung. Die Planung über Tage übernimmt der Server (FSRS).
  */
 export class DueQueue {
   private items: StudyItem[];
   private lastCardId: string | null = null;
 
   constructor(items: StudyItem[]) {
-    // Beide Richtungen einer Karte (Geschwister) nicht nacheinander abfragen:
-    // jeweils die erste Richtung behalten, die zweite ans Ende stellen.
-    const seen = new Set<string>();
-    const first: StudyItem[] = [];
-    const siblings: StudyItem[] = [];
-    for (const item of items) {
-      (seen.has(item.cardId) ? siblings : first).push(item);
-      seen.add(item.cardId);
-    }
-    this.items = [...first, ...siblings];
+    this.items = shuffled(items);
   }
 
   get size(): number {
@@ -157,7 +159,9 @@ export class DueQueue {
     this.lastCardId = item.cardId;
     if (correct) return;
     item.incorrectCount += 1;
-    // Wieder einreihen, aber nicht direkt als Nächstes.
-    this.items.splice(Math.min(3, this.items.length), 0, item);
+    // An zufälliger späterer Stelle wieder einreihen, nicht direkt als Nächstes.
+    const min = Math.min(2, this.items.length);
+    const pos = min + Math.floor(Math.random() * (this.items.length - min + 1));
+    this.items.splice(pos, 0, item);
   }
 }
