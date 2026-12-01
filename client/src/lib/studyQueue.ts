@@ -124,10 +124,19 @@ export function dueItemToStudyItem(entry: DueItem): StudyItem | null {
  */
 export class DueQueue {
   private items: StudyItem[];
-  private lastKey: string | null = null;
+  private lastCardId: string | null = null;
 
   constructor(items: StudyItem[]) {
-    this.items = [...items];
+    // Beide Richtungen einer Karte (Geschwister) nicht nacheinander abfragen:
+    // jeweils die erste Richtung behalten, die zweite ans Ende stellen.
+    const seen = new Set<string>();
+    const first: StudyItem[] = [];
+    const siblings: StudyItem[] = [];
+    for (const item of items) {
+      (seen.has(item.cardId) ? siblings : first).push(item);
+      seen.add(item.cardId);
+    }
+    this.items = [...first, ...siblings];
   }
 
   get size(): number {
@@ -136,7 +145,8 @@ export class DueQueue {
 
   next(): StudyItem | null {
     if (this.items.length === 0) return null;
-    const candidate = this.items.find((item) => itemKey(item) !== this.lastKey);
+    // Nie dieselbe Karte direkt hintereinander -- auch nicht in der Gegenrichtung.
+    const candidate = this.items.find((item) => item.cardId !== this.lastCardId);
     return candidate ?? this.items[0];
   }
 
@@ -144,7 +154,7 @@ export class DueQueue {
     const index = this.items.findIndex((i) => i.cardId === cardId && i.direction === direction);
     if (index < 0) return;
     const [item] = this.items.splice(index, 1);
-    this.lastKey = itemKey(item);
+    this.lastCardId = item.cardId;
     if (correct) return;
     item.incorrectCount += 1;
     // Wieder einreihen, aber nicht direkt als Nächstes.
