@@ -113,6 +113,10 @@ cardsRouter.post("/:id/answer", (req, res) => {
   }
   // Ohne `correct` gilt ab Hard (2) als gewusst.
   const correct = req.body?.correct === undefined ? review.rating >= 2 : Boolean(req.body.correct);
+  if (correct !== review.rating >= 2) {
+    res.status(400).json({ error: "correct und rating widersprechen sich" });
+    return;
+  }
   db.recordAnswer(card.id, direction, correct, review);
   const updated = db.getCard(card.id)!;
   res.json({ ...updated, schedule: db.getSchedule(card.id, direction) ?? null });

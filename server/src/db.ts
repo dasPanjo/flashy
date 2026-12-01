@@ -452,7 +452,11 @@ export function deleteCard(id: string): void {
   touch();
 }
 
-/** Setzt Lernzähler beim Import (überschreibt vorhandene Werte der Richtung). */
+/**
+ * Setzt Lernzähler beim Import (überschreibt vorhandene Werte der Richtung).
+ * Danach einmal `seedMissingSchedules()` aufrufen, damit die Items einen
+ * FSRS-Start-Zustand bekommen.
+ */
 export function setCardStatsRows(
   cardId: string,
   rows: { direction: Direction; correctCount: number; incorrectCount: number }[]
@@ -464,7 +468,6 @@ export function setCardStatsRows(
        ON CONFLICT(card_id, direction) DO UPDATE SET correct_count = excluded.correct_count, incorrect_count = excluded.incorrect_count`
     ).run(cardId, r.direction, Math.max(0, r.correctCount | 0), Math.max(0, r.incorrectCount | 0));
   }
-  seedMissingSchedules();
 }
 
 // ---------- Antworten, Historie & FSRS-Planung ----------
@@ -554,6 +557,16 @@ export function recordAnswer(
   const column = correct ? "correct_count" : "incorrect_count";
   db.exec("BEGIN");
   try {
+    // Nach einem "Again" bestimmt dieser Fehler den Plan für den Tag: weitere
+    // Antworten desselben Tages (Wiederholung in der Sitzung) werden nur
+    // protokolliert, sonst ginge die Wiederholung am Folgetag verloren.
+    const failedToday = !!getRow<{ one: number }>(
+      "SELECT 1 as one FROM reviews WHERE card_id = ? AND direction = ? AND rating = 1 AND ts >= ? LIMIT 1",
+      cardId,
+      direction,
+      startOfDay(now)
+    );
+
     db.prepare(
       `INSERT INTO card_stats (card_id, direction, correct_count, incorrect_count)
        VALUES (?, ?, ?, ?)
@@ -579,14 +592,23 @@ export function recordAnswer(
       now
     );
 
-    const prev = getSchedule(cardId, direction) ?? null;
-    writeSchedule(cardId, direction, applyReview(prev, review.rating as ReviewRating, now));
+    if (!failedToday) {
+      const prev = getSchedule(cardId, direction) ?? null;
+      writeSchedule(cardId, direction, applyReview(prev, review.rating as ReviewRating, now));
+    }
     db.exec("COMMIT");
   } catch (err) {
     db.exec("ROLLBACK");
     throw err;
   }
   touch();
+}
+
+/** Beginn des lokalen Kalendertags (ms seit Epoch). */
+function startOfDay(ts: number): number {
+  const d = new Date(ts);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
 }
 
 const reviewCols =

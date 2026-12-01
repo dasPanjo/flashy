@@ -107,6 +107,7 @@ deckImportRouter.post("/", uploadFile, async (req: Request<{ deckId: string }>, 
     });
     if (stats && stats.length) db.setCardStatsRows(card.id, stats);
   }
+  db.seedMissingSchedules();
 
   res.status(201).json({ imported: parsed.cards.length, cards: db.listCardsByDeck(deck.id) });
 });
@@ -158,6 +159,7 @@ projectImportRouter.post("/", uploadFile, async (req: Request, res) => {
       imported++;
     }
   }
+  db.seedMissingSchedules();
 
   res.status(201).json({ project, decks: db.listDecksByProject(project.id), imported });
 });
