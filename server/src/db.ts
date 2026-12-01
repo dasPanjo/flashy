@@ -26,6 +26,8 @@ import type {
   MasteryLevel,
   MasterySummary,
   Project,
+  ProjectSchedule,
+  ProjectSchedulesResponse,
   ProjectStats,
   Rating,
   Review,
@@ -717,6 +719,31 @@ export function listDueItems(projectId: string, limit: number, newLimit: number,
     overdueMs: 0,
   }));
   return { now, due, new: fresh, counts: { due: dueRows.length, new: newRows.length } };
+}
+
+/**
+ * FSRS-Zustand aller geplanten Items eines Projekts (optional nur eines Stapels),
+ * auch der nicht fälligen. Ein einziger Query, sortiert nach Stapel und Karte.
+ */
+export function listProjectSchedules(
+  projectId: string,
+  deckId: string | null = null,
+  now: number = Date.now()
+): ProjectSchedulesResponse {
+  const schedules = allRows<ProjectSchedule>(
+    `SELECT cs.card_id as cardId, cards.deck_id as deckId, cs.direction, cs.stability, cs.difficulty,
+            cs.due, cs.last_review as lastReview, cs.reps, cs.lapses, cs.state
+     FROM card_schedule cs
+     JOIN card_stats st ON st.card_id = cs.card_id AND st.direction = cs.direction
+     JOIN cards ON cards.id = cs.card_id
+     JOIN decks ON decks.id = cards.deck_id
+     WHERE decks.project_id = ? AND (? IS NULL OR decks.id = ?)
+     ORDER BY decks.created_at ASC, cards.created_at ASC, cs.card_id ASC, cs.direction ASC`,
+    projectId,
+    deckId,
+    deckId
+  );
+  return { now, schedules };
 }
 
 // ---------- Mastery ----------

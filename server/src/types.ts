@@ -159,6 +159,17 @@ export interface DueResponse {
   counts: { due: number; new: number };
 }
 
+/** FSRS-Zustand eines Items samt Stapel, für Clients, die alle Karten brauchen. */
+export interface ProjectSchedule extends CardSchedule {
+  deckId: string;
+}
+
+export interface ProjectSchedulesResponse {
+  now: number;
+  /** Nur Items mit Planung; neue, nie beantwortete Items fehlen. */
+  schedules: ProjectSchedule[];
+}
+
 /** Zusammenfassung eines Standes, wie sie im Konflikt-Popup angezeigt wird. */
 export interface SnapshotSummary {
   deviceName: string;

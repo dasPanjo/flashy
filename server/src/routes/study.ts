@@ -52,3 +52,24 @@ projectDueRouter.get("/", (req: Request<{ projectId: string }>, res) => {
   const newLimit = clampInt(req.query.newLimit, 20, 1000);
   res.json(db.listDueItems(project.id, limit, newLimit));
 });
+
+export const projectSchedulesRouter = Router({ mergeParams: true });
+
+/** GET /api/projects/:projectId/schedules?deckId= -- FSRS-Zustand aller geplanten Items, nur lesend. */
+projectSchedulesRouter.get("/", (req: Request<{ projectId: string }>, res) => {
+  const project = db.getProject(req.params.projectId);
+  if (!project) {
+    res.status(404).json({ error: "Projekt nicht gefunden" });
+    return;
+  }
+  let deckId: string | null = null;
+  if (req.query.deckId !== undefined) {
+    const deck = typeof req.query.deckId === "string" ? db.getDeck(req.query.deckId) : undefined;
+    if (!deck || deck.projectId !== project.id) {
+      res.status(404).json({ error: "Stapel nicht gefunden" });
+      return;
+    }
+    deckId = deck.id;
+  }
+  res.json(db.listProjectSchedules(project.id, deckId));
+});

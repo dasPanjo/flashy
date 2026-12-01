@@ -19,7 +19,13 @@ import { llmRouter } from "./routes/llm";
 import { mediaRouter } from "./routes/media";
 import { skillRouter } from "./routes/skill";
 import { projectsRouter } from "./routes/projects";
-import { deckStatsRouter, projectDueRouter, projectStatsRouter, projectStudyRouter } from "./routes/study";
+import {
+  deckStatsRouter,
+  projectDueRouter,
+  projectSchedulesRouter,
+  projectStatsRouter,
+  projectStudyRouter,
+} from "./routes/study";
 import { syncRouter } from "./routes/sync";
 import * as syncEngine from "./sync/engine";
 
@@ -38,6 +44,7 @@ export function createApp(): express.Express {
   app.use("/api/projects/:projectId/stats", projectStatsRouter);
   app.use("/api/projects/:projectId/study-cards", projectStudyRouter);
   app.use("/api/projects/:projectId/due", projectDueRouter);
+  app.use("/api/projects/:projectId/schedules", projectSchedulesRouter);
   app.use("/api/projects/:projectId/exams", projectExamsRouter);
 
   app.use("/api/decks", decksRouter);

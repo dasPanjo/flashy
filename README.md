@@ -78,6 +78,10 @@ Other apps (e.g. a learning game) can use the same data:
 - `GET /api/projects/:id/due?limit=100&newLimit=20` – due items (most overdue
   first) and new items.
 - `GET /api/cards/:id/reviews` – a card's answer history and schedules.
+- `GET /api/projects/:id/schedules?deckId=` – the FSRS state (stability,
+  difficulty, due, …) of every scheduled item in a project, due or not,
+  optionally for one deck. Items never answered have no schedule and are left
+  out.
 
 ## AI practice exams
 
