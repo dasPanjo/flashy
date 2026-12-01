@@ -46,6 +46,33 @@ export interface Card {
   stats: CardStat[];
 }
 
+/** FSRS-Zustand einer Lernrichtung (Zeitpunkte in ms seit Epoch). */
+export interface CardSchedule {
+  cardId: string;
+  direction: Direction;
+  stability: number;
+  difficulty: number;
+  due: number;
+  lastReview: number | null;
+  reps: number;
+  lapses: number;
+  state: number;
+}
+
+export interface DueItem {
+  card: Card;
+  direction: Direction;
+  schedule: CardSchedule | null;
+  overdueMs: number;
+}
+
+export interface DueResponse {
+  now: number;
+  due: DueItem[];
+  new: DueItem[];
+  counts: { due: number; new: number };
+}
+
 export interface CardInput {
   front: string;
   back: string;

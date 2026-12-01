@@ -1,4 +1,4 @@
-import type { Card, CardData, CardType, Direction } from "../types";
+import type { Card, CardData, CardType, Direction, DueItem } from "../types";
 
 export interface StudyItem {
   cardId: string;
@@ -109,5 +109,45 @@ export class StudyQueue {
     entry.due = this.clock + gap;
     this.clock += 1;
     this.lastKey = itemKey(entry.item);
+  }
+}
+
+export function dueItemToStudyItem(entry: DueItem): StudyItem | null {
+  return cardToStudyItems(entry.card).find((item) => item.direction === entry.direction) ?? null;
+}
+
+/**
+ * Endliche Warteschlange für den Modus "Heute fällig": Jedes Item ist erledigt,
+ * sobald es einmal richtig beantwortet wurde. Falsch beantwortete Items kommen
+ * in derselben Sitzung nach einigen anderen Items wieder. Die Planung über Tage
+ * übernimmt der Server (FSRS).
+ */
+export class DueQueue {
+  private items: StudyItem[];
+  private lastKey: string | null = null;
+
+  constructor(items: StudyItem[]) {
+    this.items = [...items];
+  }
+
+  get size(): number {
+    return this.items.length;
+  }
+
+  next(): StudyItem | null {
+    if (this.items.length === 0) return null;
+    const candidate = this.items.find((item) => itemKey(item) !== this.lastKey);
+    return candidate ?? this.items[0];
+  }
+
+  updateItem(cardId: string, direction: Direction, correct: boolean): void {
+    const index = this.items.findIndex((i) => i.cardId === cardId && i.direction === direction);
+    if (index < 0) return;
+    const [item] = this.items.splice(index, 1);
+    this.lastKey = itemKey(item);
+    if (correct) return;
+    item.incorrectCount += 1;
+    // Wieder einreihen, aber nicht direkt als Nächstes.
+    this.items.splice(Math.min(3, this.items.length), 0, item);
   }
 }

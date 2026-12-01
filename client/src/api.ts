@@ -4,6 +4,7 @@ import type {
   Deck,
   DeckStats,
   Direction,
+  DueResponse,
   Exam,
   ExamConfig,
   GeneralConfigView,
@@ -15,6 +16,9 @@ import type {
   SyncConfigView,
   SyncStatus,
 } from "./types";
+
+/** Wie viele neue Items eine "Heute fällig"-Sitzung höchstens einstreut. */
+export const DEFAULT_NEW_LIMIT = 20;
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -80,6 +84,8 @@ export const api = {
   },
   projectStats: (id: string) => request<ProjectStats>(`/api/projects/${id}/stats`),
   studyProjectCards: (id: string) => request<Card[]>(`/api/projects/${id}/study-cards`),
+  dueItems: (id: string, limit = 100, newLimit = DEFAULT_NEW_LIMIT) =>
+    request<DueResponse>(`/api/projects/${id}/due?limit=${limit}&newLimit=${newLimit}`),
 
   listDecks: (projectId: string) => request<Deck[]>(`/api/projects/${projectId}/decks`),
   getDeck: (id: string) => request<Deck>(`/api/decks/${id}`),

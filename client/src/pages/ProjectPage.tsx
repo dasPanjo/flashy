@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api } from "../api";
+import { api, DEFAULT_NEW_LIMIT } from "../api";
 import Avatar from "../components/Avatar";
 import ConfirmDialog from "../components/ConfirmDialog";
 import DistributionBar from "../components/DistributionBar";
@@ -22,6 +22,7 @@ export default function ProjectPage() {
   const [decks, setDecks] = useState<Deck[]>([]);
   const [stats, setStats] = useState<Record<string, DeckStats>>({});
   const [projectStats, setProjectStats] = useState<ProjectStats | undefined>();
+  const [dueCount, setDueCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -45,6 +46,11 @@ export default function ProjectPage() {
         deckList.map(async (deck) => [deck.id, await api.deckStats(deck.id)] as const)
       );
       setStats(Object.fromEntries(statEntries));
+      // Nur Zählung: fällige plus neue Items bis zum Budget einer Sitzung.
+      api
+        .dueItems(projectId, 0, 0)
+        .then((res) => setDueCount(res.counts.due + Math.min(res.counts.new, DEFAULT_NEW_LIMIT)))
+        .catch(() => setDueCount(null));
     } catch (err) {
       setError(err instanceof Error ? err.message : t("error.load"));
     } finally {
@@ -166,6 +172,12 @@ export default function ProjectPage() {
         />
         <button disabled={decks.length === 0} onClick={() => navigate(`/study/project/${project.id}`)}>
           {t("project.studyAll")}
+        </button>
+        <button
+          disabled={decks.length === 0 || dueCount === 0}
+          onClick={() => navigate(`/study/project/${project.id}/due`)}
+        >
+          {t("project.studyDue", { count: dueCount ?? "…" })}
         </button>
         <button disabled={decks.length === 0} onClick={() => navigate(`/exam/new/project/${project.id}`)}>
           {t("exam.create")}

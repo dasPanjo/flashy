@@ -17,6 +17,7 @@ export default function App() {
         <Route path="/decks/:deckId" element={<DeckPage />} />
         <Route path="/study/deck/:deckId" element={<StudyPage mode="deck" />} />
         <Route path="/study/project/:projectId" element={<StudyPage mode="project" />} />
+        <Route path="/study/project/:projectId/due" element={<StudyPage mode="due" />} />
         <Route path="/exam/new/deck/:deckId" element={<ExamConfigPage mode="deck" />} />
         <Route path="/exam/new/project/:projectId" element={<ExamConfigPage mode="project" />} />
         <Route path="/exam/:examId" element={<ExamPage />} />

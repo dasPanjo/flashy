@@ -3,11 +3,12 @@ import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import StudyCard from "../components/study/StudyCard";
 import { useLocale } from "../i18n";
-import { cardToStudyItems, StudyQueue, type StudyItem } from "../lib/studyQueue";
+import { cardToStudyItems, DueQueue, dueItemToStudyItem, StudyQueue, type StudyItem } from "../lib/studyQueue";
 import type { Card } from "../types";
 
 interface Props {
-  mode: "deck" | "project";
+  /** "due": nur heute fällige Items plus ein Budget neuer (FSRS). */
+  mode: "deck" | "project" | "due";
 }
 
 export default function StudyPage({ mode }: Props) {
@@ -17,7 +18,7 @@ export default function StudyPage({ mode }: Props) {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [queue, setQueue] = useState<StudyQueue | null>(null);
+  const [queue, setQueue] = useState<StudyQueue | DueQueue | null>(null);
   const [current, setCurrent] = useState<StudyItem | null>(null);
   const [answered, setAnswered] = useState(0);
   const [correctCount, setCorrectCount] = useState(0);
@@ -26,6 +27,16 @@ export default function StudyPage({ mode }: Props) {
     async function load() {
       setLoading(true);
       try {
+        if (mode === "due" && projectId) {
+          const res = await api.dueItems(projectId);
+          const items = [...res.due, ...res.new]
+            .map(dueItemToStudyItem)
+            .filter((item): item is StudyItem => item !== null);
+          const q = new DueQueue(items);
+          setQueue(q);
+          setCurrent(q.next());
+          return;
+        }
         let cards: Card[];
         if (mode === "deck" && deckId) {
           cards = await api.listCards(deckId);
@@ -75,12 +86,22 @@ export default function StudyPage({ mode }: Props) {
       </div>
       {error && <div className="error-banner">{error}</div>}
 
-      {!queue || queue.size === 0 ? (
+      {mode === "due" && queue && queue.size === 0 ? (
+        <div className="empty-state">
+          {answered === 0
+            ? t("study.dueNone")
+            : t("study.dueDone", { count: answered, percent: accuracy })}
+        </div>
+      ) : !queue || queue.size === 0 ? (
         <div className="empty-state">{t("study.noCards")}</div>
       ) : (
         <>
           <div className="study-header">
-            <span>{t("study.itemsInRotation", { count: queue.size })}</span>
+            <span>
+              {mode === "due"
+                ? t("study.dueRemaining", { count: queue.size })
+                : t("study.itemsInRotation", { count: queue.size })}
+            </span>
             <span>
               {t("study.answered", { count: answered })} &middot;{" "}
               {t("study.correct", { count: correctCount, percent: accuracy })}
