@@ -53,6 +53,32 @@ lower-confidence cards come back around sooner. Decks and projects show a master
 bar and a percentage, so you can see at a glance what's still new, being learned,
 known, or fully mastered.
 
+### Due today (FSRS)
+
+On top of that, every answer is logged and scheduled across days with
+[FSRS](https://github.com/open-spaced-repetition/ts-fsrs), the algorithm modern
+Anki uses. **Due today** on a project shows how many items are due plus a few
+new ones (up to 20); a session ends once each of them has been answered
+correctly. Cards you studied before this feature get a starting schedule from
+their confidence level, spread over the next days so they don't all come due at
+once. The classic study modes stay as they are.
+
+Review history and schedules are part of the sync file. If two devices studied
+independently, their answers are combined, and for each card the most recent
+review decides its schedule.
+
+#### API for other clients
+
+Other apps (e.g. a learning game) can use the same data:
+
+- `POST /api/cards/:id/answer` with `{ direction, correct }` as before, or with
+  optional `rating` (1 Again, 2 Hard, 3 Good, 4 Easy), `duration_ms`,
+  `source` (`"flashy"` or `"game:<name>"`), `modality`, `given_answer`,
+  `confused_with`, `variant_seed`, `hints_used`.
+- `GET /api/projects/:id/due?limit=100&newLimit=20` – due items (most overdue
+  first) and new items.
+- `GET /api/cards/:id/reviews` – a card's answer history and schedules.
+
 ## AI practice exams
 
 Turn your decks into a realistic written exam that the AI creates and grades.
